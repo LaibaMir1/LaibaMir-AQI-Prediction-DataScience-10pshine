@@ -1,3 +1,4 @@
+# First version, kept for reference. Its scores leak same-day AQI; use train_pipeline.py instead.
 # =========================================================
 # STEP 1 — INSTALL LIBRARIES (RUN ONLY IN GOOGLE COLAB)
 # =========================================================

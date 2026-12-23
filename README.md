@@ -1,117 +1,61 @@
-# 🍃 AQI Predictor Karachi Air Quality Dashboard
+# Karachi AQI Predictor
 
-An end-to-end Air Quality Index (AQI) prediction system for **Karachi, Pakistan** built with a fully serverless  stack.
+Forecasts Karachi's Air Quality Index (AQI) up to 3 days ahead, retrains daily with GitHub Actions, and shows the results in a Streamlit dashboard.
 
----
+**[Open the dashboard](https://laibamir-aqi-prediction-datascience-10pshine-ecdguvxp6xmnqe2uv.streamlit.app/)** (if it's asleep, click the wake-up button and wait about a minute)
 
-## 🌐 Live Dashboard
-👉 **[View Live App on Streamlit Cloud](https://laibamir-aqi-prediction-datascience-10pshine-ecdguvxp6xmnqe2uv.streamlit.app/)**
+![Which inputs drive the next-day forecast](models/shap_summary_bar.png)
 
----
+## Results
 
-## 📌 What It Does
-- Fetches real-time weather and pollutant data from Open-Meteo API
-- Stores features in Hopsworks Feature Store
-- Trains and compares 3 ML models — best one selected automatically
-- Forecasts AQI for the next 3 days using live weather data
-- Displays everything on an interactive 5-page Streamlit dashboard
-- Fully automated via GitHub Actions (hourly data fetch + daily retraining)
+Scores are for the newest 20% of days, which the models never saw in training. Lower MAE is better.
 
----
+| Forecast | Model | MAE | R² | MAE if you assume "same as today" |
+|---|---|---|---|---|
+| 1 day ahead | Random Forest | **8.4** | **0.77** | 12.7 |
+| 2 days ahead | Random Forest | 14.4 | 0.37 | 16.7 |
+| 3 days ahead | Random Forest | 15.4 | 0.30 | 18.9 |
 
-## 🗂️ Project Structure
+The next-day forecast cuts the error by about a third. Days 2 and 3 are only a rough guide.
 
-```
-AQI-prediction-datascience-10pshine/
-├── app.py                        # Streamlit dashboard (5 pages)
-├── colab_pipeline.py             # Full training pipeline (run in Colab)
-├── fetch_karachi_data.py         # Fetch data from Open-Meteo API
-├── forecast.py                   # 3-day AQI forecast generator
-├── train_pipeline.py             # Automated training for CI/CD
-├── karachi_daily_aqi_weather.csv # Raw dataset
-├── karachi_aqi_cleaned.csv       # Cleaned + engineered dataset
-├── models/
-│   ├── xgboost_karachi.pkl       # Best trained model (Ridge)
-│   ├── scaler_karachi.pkl        # StandardScaler
-│   ├── model_comparison.csv      # All 3 models metrics
-│   ├── shap_summary_bar.png      # SHAP feature importance
-│   └── shap_beeswarm.png         # SHAP beeswarm plot
-├── .github/workflows/
-│   ├── feature_pipeline.yml      # Runs hourly — fetches data
-│   └── training_pipeline.yml     # Runs daily — retrains models
-├── requirements.txt
-└── REPORT.md                     # Full project report
-```
+### Why an earlier version reported R² 0.9545
 
----
+The first version of this project predicted the *same day's* AQI from rolling averages that already included it, and split the data at random. That leaked the answer into the inputs. This version:
 
-## ⚙️ Tech Stack
+- predicts the AQI 1, 2 or 3 days later, using only data available on the day of the forecast
+- trains on older days and tests on newer ones, with a gap so they don't overlap
+- compares XGBoost, Random Forest and Ridge by time-ordered cross-validation, not by test score
+- has tests in `tests/` that fail if future data reaches the features
 
-| Component | Technology |
-|---|---|
-| Data Source | Open-Meteo API |
-| Feature Store | Hopsworks |
-| Model Registry | Hopsworks |
-| ML Models | XGBoost, Random Forest, Ridge Regression |
-| Best Model | Ridge Regression (R² = 0.9545) |
-| Explainability | SHAP |
-| Dashboard | Streamlit + Plotly |
-| CI/CD | GitHub Actions |
-| Deployment | Streamlit Cloud |
+## How it works
 
----
+1. `fetch_karachi_data.py` downloads air quality and weather data from Open-Meteo and saves daily averages.
+2. `features.py` builds 16 features: pollutants, weather, calendar and recent AQI trend.
+3. `train_pipeline.py` compares the models and saves the best one for each forecast day.
+4. `explain.py` creates the SHAP plots.
+5. `forecast.py` predicts today and the next two days from the last complete day.
+6. `app.py` shows the data, model scores, a manual predictor and the forecast.
 
-## 🚀 Run Locally
+GitHub Actions runs step 1 hourly, and the tests and steps 3 and 4 daily. The dashboard can also read its data from a Hopsworks Feature Store, and uses the CSV file if that isn't available. `colab_pipeline.py` and `REPORT.md` describe the first version.
 
-**1. Clone the repo**
+## Run it
+
 ```bash
 git clone https://github.com/LaibaMir1/LaibaMir-AQI-Prediction-DataScience-10pshine.git
 cd LaibaMir-AQI-Prediction-DataScience-10pshine
-```
-
-**2. Install dependencies**
-```bash
 pip install -r requirements.txt
-```
-
-**3. Add secrets**
-
-Create `.streamlit/secrets.toml`:
-```toml
-HOPSWORKS_API_KEY = "your_api_key"
-HOPSWORKS_HOST    = "eu-west.cloud.hopsworks.ai"
-```
-
-**4. Run the app**
-```bash
+python train_pipeline.py
 streamlit run app.py
 ```
 
----
+Hopsworks is optional. To use it, add `HOPSWORKS_API_KEY` and `HOPSWORKS_HOST` to `.streamlit/secrets.toml`. Never commit that file.
 
-## 📊 Model Results
+## Limits
 
-| Model | MAE | RMSE | R² |
-|---|---|---|---|
-| XGBoost | 4.87 | 6.69 | 0.914 |
-| Random Forest | 5.16 | 7.70 | 0.886 |
-| **Ridge Regression** ✅ | **3.73** | **4.86** | **0.954** |
+- One city, with data since January 2024
+- Open-Meteo values are model estimates, not readings from a local monitor
+- Not for health decisions; follow official air quality advice
 
----
+## Author
 
-## 📁 Data
-- **Source:** Open-Meteo API (free, no key required)
-- **Location:** Karachi, Pakistan (24.8607°N, 67.0011°E)
-- **Range:** January 2024 — May 2026
-- **Records:** 874 daily observations
-- **Features:** 15 (pollutants + weather + temporal + derived AQI trends)
-
----
-
-## 🔄 Automation
-- **Every hour** → `feature_pipeline.yml` fetches latest data from Open-Meteo
-- **Every day at 2AM UTC** → `training_pipeline.yml` retrains all 3 models and saves the best one
-
----
-
-*10Pearls Data Science Project | Karachi AQI Predictor | 2026*
+Laiba Mir, built during the 10Pearls Shine Internship Program · [LinkedIn](https://www.linkedin.com/in/laiba-mir-6b363924a)

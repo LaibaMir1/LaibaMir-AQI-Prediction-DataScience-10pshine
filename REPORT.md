@@ -1,3 +1,5 @@
+> **Correction:** this report describes the first version of the project. Its R² of 0.9545 came from predicting same-day AQI with inputs that already contained it, so it is not a forecasting score. See the README for corrected results.
+
 # AQI Predictor — Final Project Report
 ## Karachi Air Quality Index Prediction System
 **10Pearls Data Science Project**
