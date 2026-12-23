@@ -1,4 +1,13 @@
-Model,MAE_train,MAE_test,RMSE_train,RMSE_test,R2_train,R2_test
-XGBoost,0.3575,4.8716,0.5091,6.6852,0.9995,0.914
-RandomForest,2.5781,5.1591,3.5886,7.6998,0.9756,0.8859
-Ridge,3.0588,3.7303,4.2425,4.8643,0.9659,0.9545
+Days_ahead,Model,MAE_cv,MAE_test,RMSE_test,R2_test,Selected
+1,XGBoost,7.14,8.52,11.72,0.748,False
+1,RandomForest,6.23,8.37,11.23,0.768,True
+1,Ridge,7.08,7.35,9.75,0.825,False
+1,Baseline (same as today),,12.67,17.3,0.45,False
+2,XGBoost,14.02,15.25,19.57,0.297,False
+2,RandomForest,12.43,14.38,18.51,0.37,True
+2,Ridge,14.83,14.16,18.52,0.37,False
+2,Baseline (same as today),,16.74,22.14,0.1,False
+3,XGBoost,16.03,16.19,20.23,0.249,False
+3,RandomForest,14.6,15.37,19.47,0.304,True
+3,Ridge,19.37,14.88,18.73,0.356,False
+3,Baseline (same as today),,18.92,24.72,-0.122,False
