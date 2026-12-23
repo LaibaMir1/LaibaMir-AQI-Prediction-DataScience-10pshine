@@ -5,6 +5,12 @@ on:
     - cron: "0 * * * *"   # every hour
   workflow_dispatch:        # allow manual trigger from GitHub UI
 
+permissions:
+  contents: write
+
+concurrency:
+  group: aqi-data
+
 jobs:
   fetch-and-store:
     runs-on: ubuntu-latest
@@ -29,8 +35,7 @@ jobs:
         run: |
           git config --global user.email "actions@github.com"
           git config --global user.name  "GitHub Actions"
-          git add karachi_daily_aqi_weather.csv || true
+          git add karachi_daily_aqi_weather.csv
           git diff --staged --quiet || git commit -m "auto: update dataset [$(date +'%Y-%m-%d %H:%M')]"
-          git push || true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          git pull --rebase
+          git push

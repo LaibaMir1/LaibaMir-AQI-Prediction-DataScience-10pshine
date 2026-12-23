@@ -5,6 +5,12 @@ on:
     - cron: "0 2 * * *"   # every day at 2:00 AM UTC
   workflow_dispatch:        # allow manual trigger from GitHub UI
 
+permissions:
+  contents: write
+
+concurrency:
+  group: aqi-data
+
 jobs:
   retrain:
     runs-on: ubuntu-latest
@@ -20,19 +26,19 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install pandas numpy scikit-learn xgboost joblib hopsworks==4.7.*
+          pip install pandas numpy scikit-learn==1.7.2 xgboost joblib shap matplotlib pytest
 
       - name: Run training pipeline
-        env:
-          HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
-        run: python train_pipeline.py
+        run: |
+          pytest -q tests
+          python train_pipeline.py
+          python explain.py
 
       - name: Commit updated models
         run: |
           git config --global user.email "actions@github.com"
           git config --global user.name  "GitHub Actions"
-          git add models/ || true
+          git add models/
           git diff --staged --quiet || git commit -m "auto: retrain models [$(date +'%Y-%m-%d')]"
-          git push || true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          git pull --rebase
+          git push

@@ -1,10 +1,9 @@
 import os
 
 # ── Fix Hopsworks /tmp path on Windows ───────────────────────────
-os.makedirs("C:/tmp", exist_ok=True)
-os.environ["TMPDIR"] = "C:/tmp"
-os.environ["TEMP"]   = "C:/tmp"
-os.environ["TMP"]    = "C:/tmp"
+if os.name == "nt":
+    os.makedirs("C:/tmp", exist_ok=True)
+    os.environ["TMPDIR"] = os.environ["TEMP"] = os.environ["TMP"] = "C:/tmp"
 
 import streamlit as st
 import pandas as pd
@@ -13,6 +12,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import joblib
 import sqlite3
+from features import FEATURES
 from forecast import generate_forecast
 from datetime import datetime
 
@@ -223,23 +223,9 @@ def get_hopsworks_project():
 
 # ── Load model ────────────────────────────────────────────────────
 @st.cache_resource
-def load_model():
-    project = get_hopsworks_project()
-    if project:
-        try:
-            mr         = project.get_model_registry()
-            model_meta = mr.get_model("xgboost_karachi_aqi", version=1)
-            model_dir  = model_meta.download()
-            model  = joblib.load(os.path.join(model_dir, "xgboost_karachi.pkl"))
-            scaler = joblib.load(os.path.join(model_dir, "scaler_karachi.pkl"))
-            st.sidebar.success("✅ Model loaded from Hopsworks")
-            return model, scaler
-        except Exception as e:
-            st.sidebar.warning(f"⚠️ Registry load failed — using local. ({e})")
-    model  = joblib.load("models/xgboost_karachi.pkl")
-    scaler = joblib.load("models/scaler_karachi.pkl")
-    st.sidebar.info("📁 Model loaded from local files")
-    return model, scaler
+def load_models():
+    """Models retrained by GitHub Actions, one for each day ahead."""
+    return joblib.load("models/aqi_forecast_models.pkl")["models"]
 
 # ── Load dataset ──────────────────────────────────────────────────
 @st.cache_data(ttl=3600)
@@ -262,7 +248,10 @@ def load_dataset():
     st.sidebar.info("📁 Data loaded from local CSV")
     return df
 
-model, scaler = load_model()
+models    = load_models()
+model     = models[1]["model"]   # next-day model
+BEST_NAME = {"RandomForest": "Random Forest", "Ridge": "Ridge Regression"}.get(
+    models[1]["name"], models[1]["name"])
 
 # ── Helpers ───────────────────────────────────────────────────────
 def get_category(aqi):
@@ -357,7 +346,7 @@ with st.sidebar:
 
     st.markdown("---")
     st.markdown("<span style='font-size:0.78rem;color:#a7f3d0'>📍 Karachi, Pakistan</span>", unsafe_allow_html=True)
-    st.markdown("<span style='font-size:0.78rem;color:#a7f3d0'>🤖 ML Model: Ridge Regression</span>", unsafe_allow_html=True)
+    st.markdown(f"<span style='font-size:0.78rem;color:#a7f3d0'>🤖 ML Model: {BEST_NAME}</span>", unsafe_allow_html=True)
     st.markdown("<span style='font-size:0.78rem;color:#a7f3d0'>📅 Data: Updated Daily</span>", unsafe_allow_html=True)
     st.markdown("<span style='font-size:0.78rem;color:#a7f3d0'>🌐 Source: Open-Meteo API</span>", unsafe_allow_html=True)
 
@@ -807,25 +796,19 @@ elif page == "Model Performance":
     st.markdown("""
     <div class="hero">
         <h1>🤖 Model Performance</h1>
-        <p>Comparing XGBoost, Random Forest & Ridge Regression — best model selected automatically</p>
+        <p>Comparing XGBoost, Random Forest & Ridge Regression — forecasting AQI 1 to 3 days ahead</p>
     </div>
     """, unsafe_allow_html=True)
 
     # ── Load model comparison CSV ─────────────────────────────────
-    try:
-        comp_df = pd.read_csv("models/model_comparison.csv")
-        best_row = comp_df.loc[comp_df["R2_test"].idxmax()]
-        mae  = best_row["MAE_test"]
-        rmse = best_row["RMSE_test"]
-        r2   = best_row["R2_test"]
-        best_name = best_row["Model"]
-    except:
-        mae, rmse, r2, best_name = 12.45, 18.32, 0.91, "XGBoost"
-        comp_df = None
+    all_results = pd.read_csv("models/model_comparison.csv")
+    comp_df  = all_results[all_results["Days_ahead"] == 1].drop(columns="Days_ahead")
+    best_row = comp_df[comp_df["Selected"]].iloc[0]
+    mae, rmse, r2 = best_row["MAE_test"], best_row["RMSE_test"], best_row["R2_test"]
 
     # ── Best model metric cards ───────────────────────────────────
     st.markdown('<div class="section-title">📊 Best Model Metrics</div>', unsafe_allow_html=True)
-    st.caption(f"🏆 Best model: **{best_name}** (highest R² on test set)")
+    st.caption(f"Next-day forecast by **{BEST_NAME}**, chosen by cross-validation and scored on the newest 20% of days")
 
     c1, c2, c3 = st.columns(3)
     with c1:
@@ -843,20 +826,23 @@ elif page == "Model Performance":
     with c3:
         st.markdown(f"""<div class="card card-blue">
             <div class="label">R² Score</div>
-            <div class="value">{r2:.4f}</div>
+            <div class="value">{r2:.2f}</div>
             <div class="sub">Higher is better</div>
         </div>""", unsafe_allow_html=True)
 
     # ── Model comparison table ────────────────────────────────────
     if comp_df is not None:
         st.markdown('<hr class="green-divider">', unsafe_allow_html=True)
-        st.markdown('<div class="section-title">📋 All Models Comparison</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-title">📋 Next-Day Forecast: All Models</div>', unsafe_allow_html=True)
         st.dataframe(comp_df, use_container_width=True, hide_index=True)
+        st.caption("Accuracy falls with distance. Scores for 1, 2 and 3 days ahead:")
+        st.dataframe(all_results[all_results["Selected"] | all_results["Model"].str.startswith("Baseline")]
+                     .drop(columns=["MAE_cv", "Selected"]), use_container_width=True, hide_index=True)
 
         # R² bar chart comparison
         fig = px.bar(comp_df, x="Model", y="R2_test",
                      color="Model", title="R² Score by Model (Test Set)",
-                     color_discrete_sequence=[GREEN, TEAL, BLUE],
+                     color_discrete_sequence=[GREEN, TEAL, BLUE, "#94a3b8"],
                      text="R2_test")
         fig.update_traces(texttemplate='%{text:.3f}', textposition='outside')
         fig.update_layout(height=350, plot_bgcolor=PLOT_BG, paper_bgcolor=PLOT_BG,
@@ -867,7 +853,7 @@ elif page == "Model Performance":
         # MAE comparison
         fig = px.bar(comp_df, x="Model", y="MAE_test",
                      color="Model", title="MAE by Model (Test Set — lower is better)",
-                     color_discrete_sequence=[GREEN, TEAL, BLUE],
+                     color_discrete_sequence=[GREEN, TEAL, BLUE, "#94a3b8"],
                      text="MAE_test")
         fig.update_traces(texttemplate='%{text:.2f}', textposition='outside')
         fig.update_layout(height=350, plot_bgcolor=PLOT_BG, paper_bgcolor=PLOT_BG,
@@ -877,43 +863,17 @@ elif page == "Model Performance":
 
     st.markdown('<hr class="green-divider">', unsafe_allow_html=True)
 
-    # ── R2 gauge ──────────────────────────────────────────────────
-    st.markdown('<div class="section-title">🎯 Best Model Accuracy Gauge</div>', unsafe_allow_html=True)
-    fig = go.Figure(go.Indicator(
-        mode="gauge+number",
-        value=r2 * 100,
-        number=dict(suffix="%", font=dict(size=40, color="#064e3b")),
-        gauge=dict(
-            axis=dict(range=[0, 100], tickcolor="#064e3b"),
-            bar=dict(color=GREEN),
-            steps=[
-                dict(range=[0, 60],  color="#fef2f2"),
-                dict(range=[60, 80], color="#fef9c3"),
-                dict(range=[80, 100],color="#f0fdf4"),
-            ],
-            threshold=dict(line=dict(color=BLUE, width=3), value=80)
-        ),
-        title=dict(text="R² Score", font=dict(size=18, color="#064e3b"))
-    ))
-    fig.update_layout(height=300, paper_bgcolor=PLOT_BG,
-                      margin=dict(l=40, r=40, t=20, b=10))
-    st.plotly_chart(fig, use_container_width=True)
-
-    st.markdown('<hr class="green-divider">', unsafe_allow_html=True)
-
     # ── Feature importance ────────────────────────────────────────
     st.markdown('<div class="section-title">🔑 Feature Importance</div>', unsafe_allow_html=True)
-    features = ['pm2_5','pm10','no2','so2','co','o3',
-                'temperature','humidity','precipitation',
-                'month','day_of_week','is_weekend',
-                'aqi_change_rate','aqi_rolling_3d','aqi_rolling_7d']
+    features = FEATURES
     try:
         # Ridge uses coef_, tree models use feature_importances_
-        if hasattr(model, 'feature_importances_'):
-            fi = model.feature_importances_
+        final_step = model[-1] if hasattr(model, 'steps') else model
+        if hasattr(final_step, 'feature_importances_'):
+            fi = final_step.feature_importances_
             label = "Feature Importance"
-        elif hasattr(model, 'coef_'):
-            fi = np.abs(model.coef_)   # absolute coefficients = importance
+        elif hasattr(final_step, 'coef_'):
+            fi = np.abs(final_step.coef_)   # absolute coefficients = importance
             label = "Feature Coefficient (|weight|)"
         else:
             raise ValueError("Model has no feature importance attribute")
@@ -952,20 +912,18 @@ elif page == "Model Performance":
             st.image(shap_bee, width=700)
             st.caption("Red = high feature value, Blue = low feature value")
     else:
-        st.info("⏳ SHAP plots not found. Run Step 22 in Colab and download shap_summary_bar.png and shap_beeswarm.png into the models/ folder.")
+        st.info("SHAP plots not found. Run `python explain.py` to create them.")
 
     st.markdown('<hr class="green-divider">', unsafe_allow_html=True)
 
     # ── Model config table ────────────────────────────────────────
     st.markdown('<div class="section-title">⚙️ Model Configuration</div>', unsafe_allow_html=True)
     config = {
-        "Best Model":       "Ridge Regression",
+        "Best Model":       BEST_NAME,
         "Models Compared":  "XGBoost, Random Forest, Ridge",
-        "Selection Metric": "Highest R² on test set",
-        "Train/Test Split": "80% / 20%",
-        "Feature Scaler":   "StandardScaler",
-        "Features Used":    "15 (pollutants + weather + temporal + derived)",
-        "Regularization":   "L2 (alpha=1.0)",
+        "Selection Metric": "Lowest error in time-ordered cross-validation",
+        "Train/Test Split": "Oldest 80% / newest 20% of days",
+        "Features Used":    "16 (pollutants + weather + calendar + AQI trend)",
         "Random State":     "42",
     }
     cfg_df = pd.DataFrame(config.items(), columns=["Parameter", "Value"])
@@ -980,7 +938,7 @@ elif page == "Predict AQI":
     st.markdown("""
     <div class="hero">
         <h1>🔮 Predict AQI</h1>
-        <p>Enter today's pollutant & weather readings to get an instant AQI prediction</p>
+        <p>Enter today's pollutant & weather readings to predict tomorrow's AQI</p>
     </div>
     """, unsafe_allow_html=True)
 
@@ -1006,17 +964,19 @@ elif page == "Predict AQI":
 
     st.markdown('<div class="section-title">📉 AQI Trend Inputs</div>', unsafe_allow_html=True)
     st.caption("Based on recent AQI readings — used to compute change rate and rolling averages")
-    c1, c2, c3 = st.columns(3)
+    c1, c2, c3, c4 = st.columns(4)
     with c1:
         aqi_today     = st.number_input("Today's AQI",     min_value=0.0, value=120.0, step=0.1)
     with c2:
         aqi_yesterday = st.number_input("Yesterday's AQI", min_value=0.0, value=115.0, step=0.1)
     with c3:
+        aqi_2d_ago    = st.number_input("AQI 2 Days Ago",  min_value=0.0, value=117.0, step=0.1)
+    with c4:
         aqi_7d_avg    = st.number_input("7-Day Avg AQI",   min_value=0.0, value=118.0, step=0.1)
 
     # Compute derived features automatically
     aqi_change_rate = aqi_today - aqi_yesterday
-    aqi_rolling_3d  = (aqi_today + aqi_yesterday + aqi_7d_avg) / 3
+    aqi_rolling_3d  = (aqi_today + aqi_yesterday + aqi_2d_ago) / 3
     aqi_rolling_7d  = aqi_7d_avg
 
     now        = datetime.now()
@@ -1028,12 +988,11 @@ elif page == "Predict AQI":
 
     st.markdown('<hr class="green-divider">', unsafe_allow_html=True)
 
-    if st.button("🔍 Predict AQI Now", use_container_width=True, type="primary"):
-        feat   = np.array([[pm25, pm10, no2, so2, co, o3,
-                            temp, humid, precip, month, dow, is_weekend,
-                            aqi_change_rate, aqi_rolling_3d, aqi_rolling_7d]])
-        scaled = scaler.transform(feat)
-        aqi    = float(model.predict(scaled)[0])
+    if st.button("🔍 Predict Tomorrow's AQI", use_container_width=True, type="primary"):
+        feat   = pd.DataFrame([[pm25, pm10, no2, so2, co, o3,
+                                temp, humid, precip, month, dow, is_weekend, aqi_today,
+                                aqi_change_rate, aqi_rolling_3d, aqi_rolling_7d]], columns=FEATURES)
+        aqi    = max(0.0, float(model.predict(feat)[0]))
         cat, color, tc = get_category(aqi)
 
         st.markdown('<div class="section-title">📊 Prediction Result</div>', unsafe_allow_html=True)
@@ -1041,7 +1000,7 @@ elif page == "Predict AQI":
 
         with c1:
             st.markdown(f"""<div class="card card-emerald">
-                <div class="label">Predicted AQI</div>
+                <div class="label">Predicted AQI Tomorrow</div>
                 <div class="value">{aqi:.1f}</div>
                 <div class="sub">Air Quality Index</div>
             </div>""", unsafe_allow_html=True)
@@ -1144,7 +1103,7 @@ elif page == "3-Day Forecast":
     st.markdown("""
     <div class="hero">
         <h1>📅 3-Day AQI Forecast</h1>
-        <p>Automated AQI predictions for the next 3 days using live Open-Meteo weather data</p>
+        <p>AQI predictions for today and the next two days, from the latest complete day of Open-Meteo data</p>
     </div>
     """, unsafe_allow_html=True)
 
@@ -1248,10 +1207,10 @@ elif page == "3-Day Forecast":
 
     display = forecast_df[["date", "day", "predicted_aqi", "category",
                             "temperature", "humidity",
-                            "precipitation", "pm2_5", "pm10"]].copy()
+                            "precipitation"]].copy()
     display.columns = ["Date", "Day", "Predicted AQI", "Category",
                        "Temp (°C)", "Humidity (%)",
-                       "Precip (mm)", "PM2.5", "PM10"]
+                       "Precip (mm)"]
 
     st.dataframe(display, use_container_width=True, hide_index=True)
 

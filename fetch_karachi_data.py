@@ -1,18 +1,18 @@
 """
 Fetch Karachi AQI Weather data from Open-Meteo API
-Covers: 2024-01-01 to 2026-05-31
+Covers: 2024-01-01 to 6 days ago (the weather archive runs a few days behind)
 Saves to: karachi_daily_aqi_weather.csv
 """
 
 import requests
 import pandas as pd
-from datetime import datetime
+from datetime import date, timedelta
 
 # ── Karachi coordinates ───────────────────────────────────────────
 LAT       = 24.8607
 LON       = 67.0011
 START     = "2024-01-01"
-END       = "2026-05-31"
+END       = str(date.today() - timedelta(days=6))
 
 print("🌍 Fetching Karachi AQI + Weather from Open-Meteo...")
 
